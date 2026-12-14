@@ -6,8 +6,6 @@ const ADMIN_USERNAME = "gwrex"; // @username администратора
 // ID премиум-эмодзи Telegram
 const EMOJI_STAR = '<tg-emoji emoji-id="6028338546736107668">⭐</tg-emoji>';
 const EMOJI_GRAM = '<tg-emoji emoji-id="6007983438294949171">💎</tg-emoji>';
-// ВНИМАНИЕ: ID 603717552784697572 содержит 18 цифр вместо 19 — Telegram его отклоняет.
-// Пока используем обычный 🎁. Если найдешь правильный 19-значный ID, подставь сюда.
 const EMOJI_GIFT = '<tg-emoji emoji-id="6037175527846975726">🎁</tg-emoji>';
 
 // ID премиум-эмодзи для кнопок
@@ -305,24 +303,24 @@ export default {
 
         if (action === "dec") {
           await answerCallback(BOT_TOKEN, cq.id, "❌ Отклонено", true);
-          const editParams = {
+
+          const delParams = { chat_id: chatId, message_id: messageId };
+          const sendParams = {
             chat_id: chatId,
-            message_id: messageId,
             text: `❌ <b>Оффер отклонён.</b>`,
-            parse_mode: "HTML",
-            link_preview_options: { is_disabled: true },
-            reply_markup: { inline_keyboard: [] }
+            parse_mode: "HTML"
           };
-          if (bcId) editParams.business_connection_id = bcId;
-          const res = await callApi(BOT_TOKEN, "editMessageText", editParams);
-          if (!res.ok) {
-            const delParams = { chat_id: chatId, message_id: messageId };
-            if (bcId) delParams.business_connection_id = bcId;
-            await callApi(BOT_TOKEN, "deleteMessage", delParams).catch(()=>{});
-            const sendParams = { chat_id: chatId, text: `❌ <b>Оффер отклонён.</b>`, parse_mode: "HTML" };
-            if (bcId) sendParams.business_connection_id = bcId;
-            await sendMessage(BOT_TOKEN, chatId, `❌ <b>Оффер отклонён.</b>`, sendParams).catch(()=>{});
+          if (bcId) {
+            delParams.business_connection_id = bcId;
+            sendParams.business_connection_id = bcId;
           }
+
+          // Мгновенно: удаляем старое и шлём новое параллельно
+          await Promise.all([
+            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
+            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+          ]);
+
           return new Response("OK");
         }
 
@@ -353,44 +351,24 @@ export default {
             ]]
           };
 
-          const editParams = {
+          const delParams = { chat_id: chatId, message_id: messageId };
+          const sendParams = {
             chat_id: chatId,
-            message_id: messageId,
             text: soldText,
             parse_mode: "HTML",
             link_preview_options: soldPreview,
             reply_markup: soldKb
           };
-          if (bcId) editParams.business_connection_id = bcId;
-          const res = await callApi(BOT_TOKEN, "editMessageText", editParams);
-
-          // Запасной вариант: если редактирование не удалось — удаляем и шлём заново
-          if (!res.ok) {
-            const delParams = { chat_id: chatId, message_id: messageId };
-            if (bcId) delParams.business_connection_id = bcId;
-            await callApi(BOT_TOKEN, "deleteMessage", delParams).catch(()=>{});
-
-            const sendParams = {
-              chat_id: chatId,
-              parse_mode: "HTML",
-              link_preview_options: soldPreview,
-              reply_markup: soldKb
-            };
-            if (bcId) sendParams.business_connection_id = bcId;
-            await sendMessage(BOT_TOKEN, chatId, soldText, sendParams).catch(()=>{});
+          if (bcId) {
+            delParams.business_connection_id = bcId;
+            sendParams.business_connection_id = bcId;
           }
 
-          if (ctxData.senderUsername) {
-            const infoParams = {
-              chat_id: chatId,
-              parse_mode: "HTML"
-            };
-            if (bcId) infoParams.business_connection_id = bcId;
-            await sendMessage(BOT_TOKEN, chatId,
-              `ℹ️ Нажмите «Передать NFT» под сообщением.\nВ открывшемся окне подтвердите передачу подарка.`,
-              infoParams
-            ).catch(()=>{});
-          }
+          // Мгновенная замена: удаляем старое сообщение и сразу отправляем новое
+          await Promise.all([
+            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
+            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+          ]);
 
           return new Response("OK");
         }
