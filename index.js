@@ -15,13 +15,12 @@ const EMOJI_ACCEPT_BTN = "5774022692642492953";
 export default {
   async fetch(request, env, ctx) {
     const BOT_TOKEN = env.BOT_TOKEN;
-    const kv = env.OFFERS_KV; // Привяжи KV namespace с именем OFFERS_KV
+    const kv = env.OFFERS_KV;
 
     if (!BOT_TOKEN) return new Response("No BOT_TOKEN", { status: 500 });
 
     const url = new URL(request.url);
 
-    // Вебхук Telegram
     if (request.method !== "POST") return new Response("OK", { status: 200 });
     if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== WEBHOOK_SECRET) {
       return new Response("Forbidden", { status: 403 });
@@ -30,9 +29,12 @@ export default {
     try {
       const update = await request.json();
 
-      // Сохраняем business_connection_id при подключении бизнес-бота
+      // Сохраняем business_connection_id и владельца бизнес-аккаунта
       if (update.business_connection && kv) {
-        await kv.put(`bc:${update.business_connection.user.id}`, update.business_connection.id);
+        const ownerId = update.business_connection.user.id;
+        const bcId = update.business_connection.id;
+        await kv.put(`bc:${ownerId}`, bcId);
+        await kv.put(`bcowner:${bcId}`, String(ownerId));
       }
 
       // ================= 1. СОЗДАНИЕ ОФФЕРА В БОТЕ (ЛС) =================
@@ -44,7 +46,6 @@ export default {
         const uname = (msg.from.username || "").toLowerCase();
         const isAdmin = userId === ADMIN_ID;
 
-        // Запоминаем chat_id пользователя по юзернейму (даже если доступа ещё нет)
         if (uname && kv) {
           await kv.put(`uid:${uname}`, String(chatId));
         }
@@ -60,7 +61,6 @@ export default {
             } else {
               await kv.put(`allowed:${target}`, "1");
 
-              // Пытаемся сразу уведомить пользователя, если он уже писал боту
               const targetChatId = await kv.get(`uid:${target}`);
               if (targetChatId) {
                 await kv.delete(`pending_welcome:${target}`);
@@ -119,7 +119,6 @@ export default {
           return new Response("OK");
         }
 
-        // Если пользователю только что выдали доступ и он ещё не видел приветствие
         if (isAllowed && uname && kv) {
           const pending = await kv.get(`pending_welcome:${uname}`);
           if (pending) {
@@ -135,19 +134,18 @@ export default {
             await kv.put(`st:${userId}`, JSON.stringify({ step: "gift" }));
           }
           await sendMessage(BOT_TOKEN, chatId,
-            `${EMOJI_GIFT} <b>Создание оффера</b>\n\nШаг 1/4: Отправьте ссылку на подарок или его название.\nПример: <code>https://t.me/nft/PlushPepe-2687</code> или просто <code>PlushPepe-2687</code>`,
+            `${EMOJI_GIFT} <b>Создание оффера</b>\n\nШаг 1/3: Отправьте ссылку на подарок или его название.\nПример: <code>https://t.me/nft/PlushPepe-2687</code> или просто <code>PlushPepe-2687</code>`,
             { parse_mode: "HTML" }
           );
           return new Response("OK");
         }
 
-        // ---------- ПОШАГОВЫЙ ВВОД ----------
+        // ---------- ПОШАГОВЫЙ ВВОД (1 и 2 шаг) ----------
         if (kv) {
           const stRaw = await kv.get(`st:${userId}`);
           if (stRaw) {
             const st = JSON.parse(stRaw);
 
-            // Шаг 1: ссылка на подарок
             if (st.step === "gift" && text) {
               const parsed = parseGiftLink(text);
               st.giftLink = parsed.link;
@@ -157,20 +155,19 @@ export default {
               await kv.put(`st:${userId}`, JSON.stringify(st));
 
               await sendMessage(BOT_TOKEN, chatId,
-                `💰 Шаг 2/4: Введите цену (только число).\nНапример: <code>20</code>`,
+                `💰 Шаг 2/3: Введите цену (только число).\nНапример: <code>20</code>`,
                 { parse_mode: "HTML" }
               );
               return new Response("OK");
             }
 
-            // Шаг 2: цена
             if (st.step === "amount" && /^\d+/.test(text)) {
               st.amount = text.replace(/[^\d]/g, "");
               st.step = "currency";
               await kv.put(`st:${userId}`, JSON.stringify(st));
 
               await sendMessage(BOT_TOKEN, chatId,
-                `💎 Шаг 3/4: Выберите валюту:`,
+                `💎 Шаг 3/3: Выберите валюту:`,
                 {
                   parse_mode: "HTML",
                   reply_markup: {
@@ -183,33 +180,11 @@ export default {
               );
               return new Response("OK");
             }
-
-            // Шаг 4: получатель
-            if (st.step === "recipient") {
-              st.recipient = text === "-" ? "" : text.replace(/^@/, "").toLowerCase();
-              const offerId = Math.random().toString(16).substring(2, 10);
-              st.id = offerId;
-              st.senderUsername = msg.from.username || "User";
-
-              await kv.put(`offer:${offerId}`, JSON.stringify(st), { expirationTtl: 86400 * 7 });
-              await kv.delete(`st:${userId}`);
-
-              await sendMessage(BOT_TOKEN, chatId,
-                `✅ <b>Оффер готов!</b>\n\n` +
-                `Код оффера: <code>${offerId}</code>\n` +
-                `Подарок: ${st.giftName}\n` +
-                `Цена: <b>${st.amount}</b> ${st.currency === "gram" ? "Gram" : "Stars"}\n\n` +
-                `Чтобы отправить оффер в личном чате, напишите человеку:\n` +
-                `<code>/of ${offerId}</code>`,
-                { parse_mode: "HTML" }
-              );
-              return new Response("OK");
-            }
           }
         }
       }
 
-      // ================= 2. ВЫБОР ВАЛЮТЫ (CALLBACK В БОТЕ) =================
+      // ================= 2. ВЫБОР ВАЛЮТЫ -> СРАЗУ ГОТОВЫЙ ОФФЕР =================
       if (update.callback_query?.data?.startsWith("set_cur|")) {
         const cq = update.callback_query;
         const cur = cq.data.split("|")[1];
@@ -220,12 +195,22 @@ export default {
           if (stRaw) {
             const st = JSON.parse(stRaw);
             st.currency = cur;
-            st.step = "recipient";
-            await kv.put(`st:${userId}`, JSON.stringify(st));
+            st.recipient = "";
+            const offerId = Math.random().toString(16).substring(2, 10);
+            st.id = offerId;
+            st.senderUsername = cq.from.username || "User";
+
+            await kv.put(`offer:${offerId}`, JSON.stringify(st), { expirationTtl: 86400 * 7 });
+            await kv.delete(`st:${userId}`);
 
             await answerCallback(BOT_TOKEN, cq.id, `Выбрано: ${cur === "gram" ? "Gram" : "Stars"}`);
             await sendMessage(BOT_TOKEN, cq.message.chat.id,
-              `👤 Шаг 4/4: Введите юзернейм получателя (без @) или отправьте <code>-</code>, если не важно.`,
+              `✅ <b>Оффер готов!</b>\n\n` +
+              `Код оффера: <code>${offerId}</code>\n` +
+              `Подарок: ${st.giftName}\n` +
+              `Цена: <b>${st.amount}</b> ${st.currency === "gram" ? "Gram" : "Stars"}\n\n` +
+              `Чтобы отправить оффер в личном чате, напишите человеку:\n` +
+              `<code>/of ${offerId}</code>`,
               { parse_mode: "HTML" }
             );
           }
@@ -249,12 +234,19 @@ export default {
           const chatId = bMsg.chat.id;
           const messageId = bMsg.message_id;
 
+          // Проверяем, что /of пишет именно владелец бизнес-аккаунта (а не получатель)
+          if (bcId) {
+            const ownerId = await kv.get(`bcowner:${bcId}`);
+            if (ownerId && String(bMsg.from.id) !== String(ownerId)) {
+              return new Response("OK");
+            }
+          }
+
           const curDisplay = offer.currency === "gram" ? `${EMOJI_GRAM} Gram` : `${EMOJI_STAR} Stars`;
           const offerText =
             `Пользователь <b>${offer.senderUsername}</b> предлагает\n` +
             `Вам <b>${offer.amount}</b> ${curDisplay} за подарок <a href="${offer.giftLink}">${offer.giftName}</a>.`;
 
-          // Превью-картинка NFT сверху, текст снизу
           const previewOptions = {
             is_disabled: false,
             url: offer.giftLink,
@@ -277,30 +269,30 @@ export default {
             ]]
           };
 
-          // Мгновенно удаляем /of и отправляем готовый оффер параллельно
-          const delParams = { chat_id: chatId, message_id: messageId };
-          const sendParams = {
-            chat_id: chatId,
-            text: offerText,
-            parse_mode: "HTML",
-            link_preview_options: previewOptions,
-            reply_markup: kb
-          };
+          // Редактируем само сообщение /of — так оно остается от имени отправителя!
           if (bcId) {
-            delParams.business_connection_id = bcId;
-            sendParams.business_connection_id = bcId;
+            await callApi(BOT_TOKEN, "editMessageText", {
+              business_connection_id: bcId,
+              chat_id: chatId,
+              message_id: messageId,
+              text: offerText,
+              parse_mode: "HTML",
+              link_preview_options: previewOptions,
+              reply_markup: kb
+            }).catch(() => {});
+          } else {
+            // Фолбэк для обычного чата
+            await callApi(BOT_TOKEN, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
+            await sendMessage(BOT_TOKEN, chatId, offerText, {
+              parse_mode: "HTML",
+              link_preview_options: previewOptions,
+              reply_markup: kb
+            });
           }
-
-          const [, sendRes] = await Promise.all([
-            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
-            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
-          ]);
-
-          const newMessageId = sendRes?.result?.message_id || messageId;
 
           await kv.put(`active:${offerId}`, JSON.stringify({
             chatId,
-            messageId: newMessageId,
+            messageId,
             bcId,
             senderUsername: offer.senderUsername
           }));
@@ -332,22 +324,21 @@ export default {
         if (action === "dec") {
           await answerCallback(BOT_TOKEN, cq.id, "❌ Отклонено", true);
 
-          const delParams = { chat_id: chatId, message_id: messageId };
-          const sendParams = {
+          const editParams = {
             chat_id: chatId,
+            message_id: messageId,
             text: `❌ <b>Оффер отклонён.</b>`,
-            parse_mode: "HTML"
+            parse_mode: "HTML",
+            link_preview_options: { is_disabled: true },
+            reply_markup: { inline_keyboard: [] }
           };
-          if (bcId) {
-            delParams.business_connection_id = bcId;
-            sendParams.business_connection_id = bcId;
+          if (bcId) editParams.business_connection_id = bcId;
+
+          const res = await callApi(BOT_TOKEN, "editMessageText", editParams);
+          if (!res.ok && !bcId) {
+            await callApi(BOT_TOKEN, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
+            await sendMessage(BOT_TOKEN, chatId, `❌ <b>Оффер отклонён.</b>`, { parse_mode: "HTML" });
           }
-
-          await Promise.all([
-            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
-            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
-          ]);
-
           return new Response("OK");
         }
 
@@ -378,24 +369,25 @@ export default {
             ]]
           };
 
-          const delParams = { chat_id: chatId, message_id: messageId };
-          const sendParams = {
+          const editParams = {
             chat_id: chatId,
+            message_id: messageId,
             text: soldText,
             parse_mode: "HTML",
             link_preview_options: soldPreview,
             reply_markup: soldKb
           };
-          if (bcId) {
-            delParams.business_connection_id = bcId;
-            sendParams.business_connection_id = bcId;
-          }
+          if (bcId) editParams.business_connection_id = bcId;
 
-          // Мгновенная замена: удаляем старый оффер и сразу отправляем "успешно продан"
-          await Promise.all([
-            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
-            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
-          ]);
+          const res = await callApi(BOT_TOKEN, "editMessageText", editParams);
+          if (!res.ok && !bcId) {
+            await callApi(BOT_TOKEN, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(() => {});
+            await sendMessage(BOT_TOKEN, chatId, soldText, {
+              parse_mode: "HTML",
+              link_preview_options: soldPreview,
+              reply_markup: soldKb
+            }).catch(() => {});
+          }
 
           return new Response("OK");
         }
@@ -421,7 +413,7 @@ function parseGiftLink(input) {
 
 async function sendWelcome(token, chatId) {
   const text =
-    `✅ <b>Вам выдали доступ к боту!</b>\n\n` +
+    `✅ <b>Вам выдали доступ!</b>\n\n` +
     `📖 <b>Как подключить бота в «Чат-боты»:</b>\n` +
     `1. Откройте <b>Настройки</b> Telegram.\n` +
     `2. Перейдите в раздел <b>Telegram Business</b> (Бизнес).\n` +
