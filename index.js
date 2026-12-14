@@ -2,7 +2,7 @@ const WEBHOOK_SECRET = "YsjodkSecret123"; // можешь поменять
 const BOT_USERNAME = "YsjodkTtBot";
 const ADMIN_ID = 5151757168;
 const ADMIN_USERNAME = "gwrex";
-const CHANNEL_USERNAME = "GarisOffer"; // обязательный канал для подписки
+const CHANNEL_USERNAME = "GarisOffer"; // обязательный канал
 const PARSER_URL = "https://t.me/uzhunterssbot?start=ref_5151757168";
 
 // ID премиум-эмодзи Telegram
@@ -14,11 +14,11 @@ const EMOJI_GIFT = '<tg-emoji emoji-id="6037175527846975726">🎁</tg-emoji>';
 const EMOJI_REJECT_BTN = "5774077015388852135";
 const EMOJI_ACCEPT_BTN = "5774022692642492953";
 
-// ID премиум-эмодзи для клавиатуры (из твоих JSON)
-const EMOJI_KB_KB = "6039404727542747508";
-const EMOJI_KB_TRASH = "6039522349517115015";
-const EMOJI_KB_BOT = "5983580310292402968";
-const EMOJI_KB_PROFILE = "5904630315946611415";
+// ID премиум-эмодзи для инлайн-кнопок меню (из твоих JSON)
+const EMOJI_BTN_KB = "6039404727542747508";      // ⌨️
+const EMOJI_BTN_TRASH = "6039522349517115015";   // 🗑
+const EMOJI_BTN_BOT = "5983580310292402968";     // 🤖
+const EMOJI_BTN_PROFILE = "5904630315946611415"; // 👤
 
 export default {
   async fetch(request, env, ctx) {
@@ -26,8 +26,6 @@ export default {
     const kv = env.OFFERS_KV;
 
     if (!BOT_TOKEN) return new Response("No BOT_TOKEN", { status: 500 });
-
-    const url = new URL(request.url);
 
     if (request.method !== "POST") return new Response("OK", { status: 200 });
     if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== WEBHOOK_SECRET) {
@@ -186,53 +184,6 @@ export default {
           return new Response("OK");
         }
 
-        // ---------- КНОПКИ REPLY-КЛАВИАТУРЫ (премиум-эмодзи) ----------
-        if (text) {
-          const customEmoji = msg.entities?.find(e => e.type === "custom_emoji")?.custom_emoji_id;
-
-          // Кнопка "Подключить бота" (⌨️)
-          if (customEmoji === EMOJI_KB_KB) {
-            await sendBusinessHelp(BOT_TOKEN, chatId);
-            return new Response("OK");
-          }
-
-          // Кнопка "Профиль" (👤)
-          if (customEmoji === EMOJI_KB_PROFILE) {
-            const hasAccess = isAdmin || !!(uname && await kv?.get(`allowed:${uname}`));
-            await sendMessage(BOT_TOKEN, chatId,
-              `👤 <b>Ваш профиль</b>\n\n` +
-              `ID: <code>${userId}</code>\n` +
-              `Юзернейм: @${uname || "нет"}\n` +
-              `Доступ к боту: ${hasAccess ? "✅ Есть" : "❌ Нет"}\n` +
-              `Подписка на @${CHANNEL_USERNAME}: ✅ Есть`,
-              { parse_mode: "HTML" });
-            return new Response("OK");
-          }
-
-          // Кнопка "Парсер" (🤖)
-          if (customEmoji === EMOJI_KB_BOT) {
-            await sendMessage(BOT_TOKEN, chatId,
-              `🔎 <b>Парсер подарков</b>\n\nНажмите кнопку ниже, чтобы открыть парсер:`,
-              {
-                parse_mode: "HTML",
-                reply_markup: {
-                  inline_keyboard: [[
-                    { text: "🔎 Открыть парсер", url: PARSER_URL }
-                  ]]
-                }
-              });
-            return new Response("OK");
-          }
-
-          // Кнопка "Мусорка" (🗑) — сброс шага
-          if (customEmoji === EMOJI_KB_TRASH) {
-            if (kv) await kv.delete(`st:${userId}`);
-            await sendMessage(BOT_TOKEN, chatId,
-              `🗑 Текущее действие отменено.\n\nЧтобы начать заново, напишите /new или выберите кнопку в меню /start.`);
-            return new Response("OK");
-          }
-        }
-
         // ---------- ПОШАГОВЫЙ ВВОД (1 и 2 шаг) ----------
         if (kv) {
           const stRaw = await kv.get(`st:${userId}`);
@@ -284,7 +235,7 @@ export default {
         const chatId = cq.message?.chat?.id;
         const data = cq.data || "";
 
-        // Проверка подписки по кнопке "Я подписался"
+        // Проверка подписки
         if (data === "check_sub") {
           const subscribed = await checkChannelSubscription(BOT_TOKEN, CHANNEL_USERNAME, userId);
           if (subscribed) {
@@ -310,6 +261,30 @@ export default {
         if (data === "menu_help") {
           await answerCallback(BOT_TOKEN, cq.id, "");
           await sendBusinessHelp(BOT_TOKEN, chatId);
+          return new Response("OK");
+        }
+
+        // Кнопка "Профиль" из меню
+        if (data === "menu_profile") {
+          await answerCallback(BOT_TOKEN, cq.id, "");
+          const uname = (cq.from.username || "").toLowerCase();
+          const hasAccess = userId === ADMIN_ID || !!(uname && await kv?.get(`allowed:${uname}`));
+          await sendMessage(BOT_TOKEN, chatId,
+            `👤 <b>Ваш профиль</b>\n\n` +
+            `ID: <code>${userId}</code>\n` +
+            `Юзернейм: @${uname || "нет"}\n` +
+            `Доступ к боту: ${hasAccess ? "✅ Есть" : "❌ Нет"}\n` +
+            `Подписка на @${CHANNEL_USERNAME}: ✅ Есть`,
+            { parse_mode: "HTML" });
+          return new Response("OK");
+        }
+
+        // Кнопка "Сбросить" из меню
+        if (data === "menu_reset") {
+          if (kv) await kv.delete(`st:${userId}`);
+          await answerCallback(BOT_TOKEN, cq.id, "🗑 Действие отменено");
+          await sendMessage(BOT_TOKEN, chatId,
+            `🗑 Текущее действие отменено.\n\nЧтобы начать заново, нажмите /start.`);
           return new Response("OK");
         }
 
@@ -444,7 +419,6 @@ export default {
           const chatId = bMsg.chat.id;
           const messageId = bMsg.message_id;
 
-          // Проверяем, что /of пишет именно владелец бизнес-аккаунта
           if (bcId) {
             const ownerId = await kv.get(`bcowner:${bcId}`);
             if (ownerId && String(bMsg.from.id) !== String(ownerId)) {
@@ -479,7 +453,6 @@ export default {
             ]]
           };
 
-          // Редактируем само сообщение /of — так оно остаётся от имени отправителя
           await callApi(BOT_TOKEN, "editMessageText", {
             business_connection_id: bcId,
             chat_id: chatId,
@@ -533,32 +506,50 @@ async function checkChannelSubscription(token, channelUsername, userId) {
   }
 }
 
-function mainKeyboard() {
-  return {
-    keyboard: [
-      [
-        { text: "⌨️", ...({} ) },
-        { text: "🗑" },
-        { text: "🤖" },
-        { text: "👤" }
-      ]
-    ],
-    resize_keyboard: true,
-    is_persistent: true
-  };
-}
-
-// Reply-клавиатура с премиум-эмодзи формируется через HTML-подпись — Telegram не позволяет
-// передавать custom_emoji_id прямо в reply-кнопках, поэтому используем обычные символы,
-// а при получении сообщения сверяем custom_emoji_id из entities.
 async function sendMainMenu(token, chatId, name) {
   const text =
     `${EMOJI_GIFT} <b>Добро пожаловать, ${name}!</b>\n\n` +
     `Это бот для создания офферов на подарки Telegram.\n` +
-    `Выберите действие на клавиатуре ниже или нажмите кнопку:`;
+    `Выберите действие на кнопках ниже:`;
   return sendMessage(token, chatId, text, {
     parse_mode: "HTML",
-    reply_markup: mainKeyboard()
+    reply_markup: {
+      inline_keyboard: [
+        [
+          {
+            text: "Создать оффер",
+            callback_data: "menu_new",
+            icon_custom_emoji_id: EMOJI_GIFT_ID()
+          }
+        ],
+        [
+          {
+            text: "Парсер",
+            url: PARSER_URL,
+            icon_custom_emoji_id: EMOJI_BTN_BOT
+          }
+        ],
+        [
+          {
+            text: "Подключить бота",
+            callback_data: "menu_help",
+            icon_custom_emoji_id: EMOJI_BTN_KB
+          },
+          {
+            text: "Профиль",
+            callback_data: "menu_profile",
+            icon_custom_emoji_id: EMOJI_BTN_PROFILE
+          }
+        ],
+        [
+          {
+            text: "Сбросить",
+            callback_data: "menu_reset",
+            icon_custom_emoji_id: EMOJI_BTN_TRASH
+          }
+        ]
+      ]
+    }
   });
 }
 
@@ -583,6 +574,11 @@ async function sendWelcome(token, chatId) {
     `⭐ <b>Желательно иметь Telegram Premium</b> — для корректной работы всех функций и премиум-эмодзи.\n\n` +
     `${EMOJI_GIFT} Чтобы начать, отправьте /start`;
   return sendMessage(token, chatId, text, { parse_mode: "HTML" });
+}
+
+// Отдельный ID для эмодзи подарка в инлайн-кнопке (без HTML-обёртки)
+function EMOJI_GIFT_ID() {
+  return "6037175527846975726";
 }
 
 async function callApi(token, method, body) {
