@@ -44,6 +44,11 @@ export default {
         const uname = (msg.from.username || "").toLowerCase();
         const isAdmin = userId === ADMIN_ID;
 
+        // Запоминаем chat_id пользователя по юзернейму (даже если доступа ещё нет)
+        if (uname && kv) {
+          await kv.put(`uid:${uname}`, String(chatId));
+        }
+
         // ---------- КОМАНДЫ АДМИНИСТРАТОРА ----------
         if (isAdmin && kv) {
           if (text.startsWith("/add")) {
@@ -54,6 +59,16 @@ export default {
                 { parse_mode: "HTML" });
             } else {
               await kv.put(`allowed:${target}`, "1");
+
+              // Пытаемся сразу уведомить пользователя, если он уже писал боту
+              const targetChatId = await kv.get(`uid:${target}`);
+              if (targetChatId) {
+                await kv.delete(`pending_welcome:${target}`);
+                await sendWelcome(BOT_TOKEN, targetChatId);
+              } else {
+                await kv.put(`pending_welcome:${target}`, "1");
+              }
+
               await sendMessage(BOT_TOKEN, chatId,
                 `✅ Пользователь @${target} добавлен в бота.`);
             }
@@ -102,6 +117,16 @@ export default {
             }
           );
           return new Response("OK");
+        }
+
+        // Если пользователю только что выдали доступ и он ещё не видел приветствие
+        if (isAllowed && uname && kv) {
+          const pending = await kv.get(`pending_welcome:${uname}`);
+          if (pending) {
+            await kv.delete(`pending_welcome:${uname}`);
+            await sendWelcome(BOT_TOKEN, chatId);
+            if (text === "/start") return new Response("OK");
+          }
         }
 
         // ---------- СТАРТ СОЗДАНИЯ ОФФЕРА ----------
@@ -224,13 +249,6 @@ export default {
           const chatId = bMsg.chat.id;
           const messageId = bMsg.message_id;
 
-          await kv.put(`active:${offerId}`, JSON.stringify({
-            chatId,
-            messageId,
-            bcId,
-            senderUsername: offer.senderUsername
-          }));
-
           const curDisplay = offer.currency === "gram" ? `${EMOJI_GRAM} Gram` : `${EMOJI_STAR} Stars`;
           const offerText =
             `Пользователь <b>${offer.senderUsername}</b> предлагает\n` +
@@ -259,24 +277,34 @@ export default {
             ]]
           };
 
+          // Мгновенно удаляем /of и отправляем готовый оффер параллельно
+          const delParams = { chat_id: chatId, message_id: messageId };
+          const sendParams = {
+            chat_id: chatId,
+            text: offerText,
+            parse_mode: "HTML",
+            link_preview_options: previewOptions,
+            reply_markup: kb
+          };
           if (bcId) {
-            await callApi(BOT_TOKEN, "editMessageText", {
-              business_connection_id: bcId,
-              chat_id: chatId,
-              message_id: messageId,
-              text: offerText,
-              parse_mode: "HTML",
-              link_preview_options: previewOptions,
-              reply_markup: kb
-            });
-          } else {
-            await callApi(BOT_TOKEN, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(()=>{});
-            await sendMessage(BOT_TOKEN, chatId, offerText, {
-              parse_mode: "HTML",
-              link_preview_options: previewOptions,
-              reply_markup: kb
-            });
+            delParams.business_connection_id = bcId;
+            sendParams.business_connection_id = bcId;
           }
+
+          const [, sendRes] = await Promise.all([
+            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
+            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+          ]);
+
+          const newMessageId = sendRes?.result?.message_id || messageId;
+
+          await kv.put(`active:${offerId}`, JSON.stringify({
+            chatId,
+            messageId: newMessageId,
+            bcId,
+            senderUsername: offer.senderUsername
+          }));
+
           return new Response("OK");
         }
       }
@@ -315,7 +343,6 @@ export default {
             sendParams.business_connection_id = bcId;
           }
 
-          // Мгновенно: удаляем старое и шлём новое параллельно
           await Promise.all([
             callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
             callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
@@ -364,7 +391,7 @@ export default {
             sendParams.business_connection_id = bcId;
           }
 
-          // Мгновенная замена: удаляем старое сообщение и сразу отправляем новое
+          // Мгновенная замена: удаляем старый оффер и сразу отправляем "успешно продан"
           await Promise.all([
             callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
             callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
@@ -390,6 +417,19 @@ function parseGiftLink(input) {
     link: "https://t.me/nft/" + slug,
     name: slug.replace(/-/g, " #").replace(/([a-z])([A-Z])/g, "$1 $2")
   };
+}
+
+async function sendWelcome(token, chatId) {
+  const text =
+    `✅ <b>Вам выдали доступ к боту!</b>\n\n` +
+    `📖 <b>Как подключить бота в «Чат-боты»:</b>\n` +
+    `1. Откройте <b>Настройки</b> Telegram.\n` +
+    `2. Перейдите в раздел <b>Telegram Business</b> (Бизнес).\n` +
+    `3. Нажмите <b>Чат-боты</b>.\n` +
+    `4. Выберите бота <b>@${BOT_USERNAME}</b> и подключите его.\n\n` +
+    `⭐ <b>Желательно иметь Telegram Premium</b> — для корректной работы всех функций и премиум-эмодзи.\n\n` +
+    `${EMOJI_GIFT} Чтобы создать оффер, отправьте команду /start или /new`;
+  return sendMessage(token, chatId, text, { parse_mode: "HTML" });
 }
 
 async function callApi(token, method, body) {
