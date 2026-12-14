@@ -1,9 +1,14 @@
 const WEBHOOK_SECRET = "YsjodkSecret123"; // можешь поменять
 const BOT_USERNAME = "YsjodkTtBot";
+const ADMIN_ID = 5151757168; // ID админа — только он может /add
 
 // ID премиум-эмодзи Telegram
 const EMOJI_STAR = '<tg-emoji emoji-id="6028338546736107668">⭐</tg-emoji>';
 const EMOJI_GRAM = '<tg-emoji emoji-id="6007983438294949171">💎</tg-emoji>';
+
+// ID премиум-эмодзи для кнопок
+const EMOJI_REJECT_BTN = "5774077015388852135";
+const EMOJI_ACCEPT_BTN = "5774022692642492953";
 
 export default {
   async fetch(request, env, ctx) {
@@ -34,7 +39,58 @@ export default {
         const chatId = msg.chat.id;
         const userId = msg.from.id;
         const text = (msg.text || "").trim();
+        const uname = (msg.from.username || "").toLowerCase();
+        const isAdmin = userId === ADMIN_ID;
 
+        // ---------- КОМАНДЫ АДМИНИСТРАТОРА ----------
+        if (isAdmin && kv) {
+          if (text.startsWith("/add")) {
+            const target = text.substring(4).trim().replace(/^@/, "").toLowerCase();
+            if (!target) {
+              await sendMessage(BOT_TOKEN, chatId,
+                "Использование: <code>/add @username</code>",
+                { parse_mode: "HTML" });
+            } else {
+              await kv.put(`allowed:${target}`, "1");
+              await sendMessage(BOT_TOKEN, chatId,
+                `✅ Пользователь @${target} добавлен в бота.`);
+            }
+            return new Response("OK");
+          }
+
+          if (text.startsWith("/del")) {
+            const target = text.substring(4).trim().replace(/^@/, "").toLowerCase();
+            if (!target) {
+              await sendMessage(BOT_TOKEN, chatId,
+                "Использование: <code>/del @username</code>",
+                { parse_mode: "HTML" });
+            } else {
+              await kv.delete(`allowed:${target}`);
+              await sendMessage(BOT_TOKEN, chatId,
+                `🗑 Пользователь @${target} удалён из бота.`);
+            }
+            return new Response("OK");
+          }
+
+          if (text === "/list") {
+            const list = await kv.list({ prefix: "allowed:" });
+            const names = list.keys.map(k => "@" + k.name.substring("allowed:".length)).join("\n") || "(пусто)";
+            await sendMessage(BOT_TOKEN, chatId,
+              `📋 Список допущенных:\n${names}`,
+              { parse_mode: "HTML" });
+            return new Response("OK");
+          }
+        }
+
+        // ---------- ПРОВЕРКА ДОСТУПА ----------
+        const isAllowed = isAdmin || (uname && await kv?.get(`allowed:${uname}`));
+        if (!isAllowed) {
+          await sendMessage(BOT_TOKEN, chatId,
+            "⛔ Доступ к боту закрыт.\nОбратитесь к администратору, чтобы вас добавили.");
+          return new Response("OK");
+        }
+
+        // ---------- СТАРТ СОЗДАНИЯ ОФФЕРА ----------
         if (text === "/start" || text === "/new" || text === "/offer") {
           if (kv) {
             await kv.put(`st:${userId}`, JSON.stringify({ step: "gift" }));
@@ -46,7 +102,7 @@ export default {
           return new Response("OK");
         }
 
-        // Пошаговый ввод
+        // ---------- ПОШАГОВЫЙ ВВОД ----------
         if (kv) {
           const stRaw = await kv.get(`st:${userId}`);
           if (stRaw) {
@@ -89,12 +145,12 @@ export default {
               return new Response("OK");
             }
 
-            // Шаг 4: получатель (или пропуск)
+            // Шаг 4: получатель
             if (st.step === "recipient") {
               st.recipient = text === "-" ? "" : text.replace(/^@/, "").toLowerCase();
-              const offerId = Math.random().toString(16).substring(2, 10); // 8 символов как на фото
+              const offerId = Math.random().toString(16).substring(2, 10);
               st.id = offerId;
-              st.senderUsername = update.message.from.username || "User";
+              st.senderUsername = msg.from.username || "User";
 
               await kv.put(`offer:${offerId}`, JSON.stringify(st), { expirationTtl: 86400 * 7 });
               await kv.delete(`st:${userId}`);
@@ -154,7 +210,6 @@ export default {
           const chatId = bMsg.chat.id;
           const messageId = bMsg.message_id;
 
-          // Сохраняем контекст для кнопок
           await kv.put(`active:${offerId}`, JSON.stringify({
             chatId,
             messageId,
@@ -167,22 +222,29 @@ export default {
             `Пользователь <b>${offer.senderUsername}</b> предлагает\n` +
             `Вам <b>${offer.amount}</b> ${curDisplay} за подарок <a href="${offer.giftLink}">${offer.giftName}</a>.`;
 
+          // Превью-картинка NFT сверху, текст снизу
+          const previewOptions = {
+            is_disabled: false,
+            url: offer.giftLink,
+            prefer_large_media: true,
+            show_above_text: true
+          };
+
           const kb = {
             inline_keyboard: [[
               {
                 text: "Отклонить",
                 callback_data: `dec|${offerId}`,
-                icon_custom_emoji_id: "5447644880824181073"
+                icon_custom_emoji_id: EMOJI_REJECT_BTN
               },
               {
                 text: "Принять",
                 callback_data: `acc|${offerId}`,
-                icon_custom_emoji_id: "5368324170671202286"
+                icon_custom_emoji_id: EMOJI_ACCEPT_BTN
               }
             ]]
           };
 
-          // Если это Business-чат — редактируем сообщение /of
           if (bcId) {
             await callApi(BOT_TOKEN, "editMessageText", {
               business_connection_id: bcId,
@@ -190,15 +252,14 @@ export default {
               message_id: messageId,
               text: offerText,
               parse_mode: "HTML",
-              disable_web_page_preview: false,
+              link_preview_options: previewOptions,
               reply_markup: kb
             });
           } else {
-            // Фолбэк: если написали в обычном чате/группе — удаляем /of и шлём оффер
             await callApi(BOT_TOKEN, "deleteMessage", { chat_id: chatId, message_id: messageId }).catch(()=>{});
             await sendMessage(BOT_TOKEN, chatId, offerText, {
               parse_mode: "HTML",
-              disable_web_page_preview: false,
+              link_preview_options: previewOptions,
               reply_markup: kb
             });
           }
@@ -233,6 +294,7 @@ export default {
             message_id: messageId,
             text: `❌ <b>Оффер отклонён.</b>`,
             parse_mode: "HTML",
+            link_preview_options: { is_disabled: true },
             reply_markup: { inline_keyboard: [] }
           };
           if (bcId) editParams.business_connection_id = bcId;
@@ -241,17 +303,22 @@ export default {
         }
 
         if (action === "acc") {
-          // Первое всплывающее окно (как на скрине 3)
           await callApi(BOT_TOKEN, "answerCallbackQuery", {
             callback_query_id: cq.id,
             text: "Внимание!\n\nСледуйте инструкциям, чтобы не потерять подарок и получить оплату.\n\nНажмите OK, если вы прочитали предупреждение.",
             show_alert: true
           });
 
-          // Меняем сообщение на "успешно продан" (скрин 4)
           const soldText =
             `🎁 Подарок: <a href="${offer.giftLink}">${offer.giftName}</a> успешно продан!\n\n` +
             `<b>Передайте подарок покупателю для зачисления ${offer.amount} ${curDisplay}.</b>`;
+
+          const soldPreview = {
+            is_disabled: false,
+            url: offer.giftLink,
+            prefer_large_media: true,
+            show_above_text: true
+          };
 
           const soldKb = {
             inline_keyboard: [[
@@ -267,14 +334,12 @@ export default {
             message_id: messageId,
             text: soldText,
             parse_mode: "HTML",
-            disable_web_page_preview: false,
+            link_preview_options: soldPreview,
             reply_markup: soldKb
           };
           if (bcId) editParams.business_connection_id = bcId;
           await callApi(BOT_TOKEN, "editMessageText", editParams).catch(()=>{});
 
-          // Вторая подсказка (можно показать через 1 сек отдельным алертом или сообщением в боте)
-          // В Telegram нельзя два show_alert подряд на один клик, поэтому дублируем инструкцию текстом в ЛС бота / или оставляем в тексте.
           if (ctxData.senderUsername) {
             await sendMessage(BOT_TOKEN, chatId,
               `ℹ️ Нажмите «Передать NFT» под сообщением.\nВ открывшемся окне подтвердите передачу подарка.`,
