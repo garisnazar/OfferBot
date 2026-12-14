@@ -1,10 +1,12 @@
 const WEBHOOK_SECRET = "YsjodkSecret123"; // можешь поменять
 const BOT_USERNAME = "YsjodkTtBot";
 const ADMIN_ID = 5151757168; // ID админа — только он может /add
+const ADMIN_USERNAME = "gwrex"; // @username администратора
 
 // ID премиум-эмодзи Telegram
 const EMOJI_STAR = '<tg-emoji emoji-id="6028338546736107668">⭐</tg-emoji>';
 const EMOJI_GRAM = '<tg-emoji emoji-id="6007983438294949171">💎</tg-emoji>';
+const EMOJI_GIFT = '<tg-emoji emoji-id="603717552784697572">🎁</tg-emoji>';
 
 // ID премиум-эмодзи для кнопок
 const EMOJI_REJECT_BTN = "5774077015388852135";
@@ -86,7 +88,19 @@ export default {
         const isAllowed = isAdmin || (uname && await kv?.get(`allowed:${uname}`));
         if (!isAllowed) {
           await sendMessage(BOT_TOKEN, chatId,
-            "⛔ Доступ к боту закрыт.\nОбратитесь к @gwrex, чтобы вас добавили.");
+            `⛔ <b>Доступ к боту закрыт.</b>\n\nОбратитесь к <a href="https://t.me/${ADMIN_USERNAME}">администратору</a>, чтобы вас добавили в список.`,
+            {
+              parse_mode: "HTML",
+              reply_markup: {
+                inline_keyboard: [[
+                  {
+                    text: "Обратиться к администратору",
+                    url: `https://t.me/${ADMIN_USERNAME}`
+                  }
+                ]]
+              }
+            }
+          );
           return new Response("OK");
         }
 
@@ -96,7 +110,7 @@ export default {
             await kv.put(`st:${userId}`, JSON.stringify({ step: "gift" }));
           }
           await sendMessage(BOT_TOKEN, chatId,
-            `🎁 <b>Создание оффера</b>\n\nШаг 1/4: Отправьте ссылку на подарок или его название.\nПример: <code>https://t.me/nft/PlushPepe-2687</code> или просто <code>PlushPepe-2687</code>`,
+            `${EMOJI_GIFT} <b>Создание оффера</b>\n\nШаг 1/4: Отправьте ссылку на подарок или его название.\nПример: <code>https://t.me/nft/PlushPepe-2687</code> или просто <code>PlushPepe-2687</code>`,
             { parse_mode: "HTML" }
           );
           return new Response("OK");
@@ -310,7 +324,7 @@ export default {
           });
 
           const soldText =
-            `🎁 Подарок: <a href="${offer.giftLink}">${offer.giftName}</a> успешно продан!\n\n` +
+            `${EMOJI_GIFT} Подарок: <a href="${offer.giftLink}">${offer.giftName}</a> успешно продан!\n\n` +
             `<b>Передайте подарок покупателю для зачисления ${offer.amount} ${curDisplay}.</b>`;
 
           const soldPreview = {
