@@ -86,7 +86,7 @@ export default {
         const isAllowed = isAdmin || (uname && await kv?.get(`allowed:${uname}`));
         if (!isAllowed) {
           await sendMessage(BOT_TOKEN, chatId,
-            "⛔ Доступ к боту закрыт.\nОбратитесь к администратору, чтобы вас добавили.");
+            "⛔ Доступ к боту закрыт.\nОбратитесь к @gwrex, чтобы вас добавили.");
           return new Response("OK");
         }
 
