@@ -2,8 +2,8 @@ const WEBHOOK_SECRET = "YsjodkSecret123"; // можешь поменять
 const BOT_USERNAME = "YsjodkTtBot";
 
 // ID премиум-эмодзи Telegram
-const EMOJI_STAR = '<tg-emoji emoji-id="5809735165320104963">⭐</tg-emoji>';
-const EMOJI_GRAM = '<tg-emoji emoji-id="5447410659077661506">💎</tg-emoji>';
+const EMOJI_STAR = '<tg-emoji emoji-id="6028338546736107668">⭐</tg-emoji>';
+const EMOJI_GRAM = '<tg-emoji emoji-id="6007983438294949171">💎</tg-emoji>';
 
 export default {
   async fetch(request, env, ctx) {
