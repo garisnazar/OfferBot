@@ -5,7 +5,7 @@ const ADMIN_USERNAME = "gwrex";
 const CHANNEL_USERNAME = "GarisOffer"; // обязательный канал
 const PARSER_URL = "https://t.me/uzhunterssbot?start=ref_5151757168";
 
-// ID премиум-эмодзи Telegram
+// ID премиум-эмодзи Telegram (для текста)
 const EMOJI_STAR = '<tg-emoji emoji-id="6028338546736107668">⭐</tg-emoji>';
 const EMOJI_GRAM = '<tg-emoji emoji-id="6007983438294949171">💎</tg-emoji>';
 const EMOJI_GIFT = '<tg-emoji emoji-id="6037175527846975726">🎁</tg-emoji>';
@@ -14,11 +14,13 @@ const EMOJI_GIFT = '<tg-emoji emoji-id="6037175527846975726">🎁</tg-emoji>';
 const EMOJI_REJECT_BTN = "5774077015388852135";
 const EMOJI_ACCEPT_BTN = "5774022692642492953";
 
-// ID премиум-эмодзи для инлайн-кнопок меню (из твоих JSON)
+// ID премиум-эмодзи для инлайн-кнопок меню
+const EMOJI_BTN_GIFT = "6037175527846975726";    // 🎁
 const EMOJI_BTN_KB = "6039404727542747508";      // ⌨️
 const EMOJI_BTN_TRASH = "6039522349517115015";   // 🗑
 const EMOJI_BTN_BOT = "5983580310292402968";     // 🤖
 const EMOJI_BTN_PROFILE = "5904630315946611415"; // 👤
+const EMOJI_BTN_CHECK = "5368324170671202286";   // ✅ (можно заменить на свой ID)
 
 export default {
   async fetch(request, env, ctx) {
@@ -116,7 +118,8 @@ export default {
                 inline_keyboard: [[
                   {
                     text: "Обратиться к администратору",
-                    url: `https://t.me/${ADMIN_USERNAME}`
+                    url: `https://t.me/${ADMIN_USERNAME}`,
+                    icon_custom_emoji_id: EMOJI_BTN_PROFILE
                   }
                 ]]
               }
@@ -141,21 +144,23 @@ export default {
           if (!subscribed) {
             await sendMessage(BOT_TOKEN, chatId,
               `📢 <b>Для использования бота необходимо подписаться на наш канал!</b>\n\n` +
-              `Подпишитесь на <a href="https://t.me/${CHANNEL_USERNAME}">@${CHANNEL_USERNAME}</a>, а затем нажмите «Я подписался».`,
+              `Подпишитесь на <a href="https://t.me/${CHANNEL_USERNAME}">@${CHANNEL_USERNAME}</a>, а затем нажмите «Проверить подписку».`,
               {
                 parse_mode: "HTML",
                 reply_markup: {
                   inline_keyboard: [
                     [
                       {
-                        text: "📢 Подписаться на канал",
-                        url: `https://t.me/${CHANNEL_USERNAME}`
+                        text: "Подписаться на канал",
+                        url: `https://t.me/${CHANNEL_USERNAME}`,
+                        icon_custom_emoji_id: EMOJI_BTN_GIFT
                       }
                     ],
                     [
                       {
-                        text: "✅ Я подписался",
-                        callback_data: "check_sub"
+                        text: "Проверить подписку",
+                        callback_data: "check_sub",
+                        icon_custom_emoji_id: EMOJI_BTN_CHECK
                       }
                     ]
                   ]
@@ -216,8 +221,8 @@ export default {
                   parse_mode: "HTML",
                   reply_markup: {
                     inline_keyboard: [[
-                      { text: "Stars", callback_data: "set_cur|stars" },
-                      { text: "Gram", callback_data: "set_cur|gram" }
+                      { text: "Stars", callback_data: "set_cur|stars", icon_custom_emoji_id: "6028338546736107668" },
+                      { text: "Gram", callback_data: "set_cur|gram", icon_custom_emoji_id: "6007983438294949171" }
                     ]]
                   }
                 }
@@ -338,20 +343,21 @@ export default {
 
           if (action === "dec") {
             await answerCallback(BOT_TOKEN, cq.id, "❌ Отклонено", true);
-            const editParams = {
+            const delParams = { chat_id: msgChatId, message_id: messageId };
+            const sendParams = {
               chat_id: msgChatId,
-              message_id: messageId,
               text: `❌ <b>Оффер отклонён.</b>`,
               parse_mode: "HTML",
-              link_preview_options: { is_disabled: true },
               reply_markup: { inline_keyboard: [] }
             };
-            if (bcId) editParams.business_connection_id = bcId;
-            const res = await callApi(BOT_TOKEN, "editMessageText", editParams);
-            if (!res.ok && !bcId) {
-              await callApi(BOT_TOKEN, "deleteMessage", { chat_id: msgChatId, message_id: messageId }).catch(() => {});
-              await sendMessage(BOT_TOKEN, msgChatId, `❌ <b>Оффер отклонён.</b>`, { parse_mode: "HTML" });
+            if (bcId) {
+              delParams.business_connection_id = bcId;
+              sendParams.business_connection_id = bcId;
             }
+            await Promise.all([
+              callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
+              callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+            ]);
             return new Response("OK");
           }
 
@@ -379,25 +385,24 @@ export default {
               ]]
             };
 
-            const editParams = {
+            const delParams = { chat_id: msgChatId, message_id: messageId };
+            const sendParams = {
               chat_id: msgChatId,
-              message_id: messageId,
               text: soldText,
               parse_mode: "HTML",
               link_preview_options: soldPreview,
               reply_markup: soldKb
             };
-            if (bcId) editParams.business_connection_id = bcId;
-
-            const res = await callApi(BOT_TOKEN, "editMessageText", editParams);
-            if (!res.ok && !bcId) {
-              await callApi(BOT_TOKEN, "deleteMessage", { chat_id: msgChatId, message_id: messageId }).catch(() => {});
-              await sendMessage(BOT_TOKEN, msgChatId, soldText, {
-                parse_mode: "HTML",
-                link_preview_options: soldPreview,
-                reply_markup: soldKb
-              }).catch(() => {});
+            if (bcId) {
+              delParams.business_connection_id = bcId;
+              sendParams.business_connection_id = bcId;
             }
+
+            // Мгновенная замена: удаляем оффер и сразу шлём "успешно продан"
+            await Promise.all([
+              callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
+              callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+            ]);
             return new Response("OK");
           }
         }
@@ -419,6 +424,7 @@ export default {
           const chatId = bMsg.chat.id;
           const messageId = bMsg.message_id;
 
+          // /of должен писать именно владелец бизнес-аккаунта
           if (bcId) {
             const ownerId = await kv.get(`bcowner:${bcId}`);
             if (ownerId && String(bMsg.from.id) !== String(ownerId)) {
@@ -453,19 +459,30 @@ export default {
             ]]
           };
 
-          await callApi(BOT_TOKEN, "editMessageText", {
-            business_connection_id: bcId,
+          // Мгновенно удаляем /of и шлём оффер от имени владельца бизнес-аккаунта
+          const delParams = { chat_id: chatId, message_id: messageId };
+          const sendParams = {
             chat_id: chatId,
-            message_id: messageId,
             text: offerText,
             parse_mode: "HTML",
             link_preview_options: previewOptions,
             reply_markup: kb
-          }).catch(() => {});
+          };
+          if (bcId) {
+            delParams.business_connection_id = bcId;
+            sendParams.business_connection_id = bcId;
+          }
+
+          const [, sendRes] = await Promise.all([
+            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
+            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+          ]);
+
+          const newMessageId = sendRes?.result?.message_id || messageId;
 
           await kv.put(`active:${offerId}`, JSON.stringify({
             chatId,
-            messageId,
+            messageId: newMessageId,
             bcId,
             senderUsername: offer.senderUsername
           }));
@@ -519,7 +536,7 @@ async function sendMainMenu(token, chatId, name) {
           {
             text: "Создать оффер",
             callback_data: "menu_new",
-            icon_custom_emoji_id: EMOJI_GIFT_ID()
+            icon_custom_emoji_id: EMOJI_BTN_GIFT
           }
         ],
         [
@@ -574,11 +591,6 @@ async function sendWelcome(token, chatId) {
     `⭐ <b>Желательно иметь Telegram Premium</b> — для корректной работы всех функций и премиум-эмодзи.\n\n` +
     `${EMOJI_GIFT} Чтобы начать, отправьте /start`;
   return sendMessage(token, chatId, text, { parse_mode: "HTML" });
-}
-
-// Отдельный ID для эмодзи подарка в инлайн-кнопке (без HTML-обёртки)
-function EMOJI_GIFT_ID() {
-  return "6037175527846975726";
 }
 
 async function callApi(token, method, body) {
