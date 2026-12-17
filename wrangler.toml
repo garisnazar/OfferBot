@@ -1,3 +1,6 @@
 name = "ysjodk-offers"
 main = "index.js"
 compatibility_date = "2024-03-01"
+kv_namespaces = [
+  { binding = "OFFERS_KV", id = "1490b0d894234acdbd840e21fad8358f" }
+]
