@@ -200,21 +200,17 @@ export default {
           if (action === "dec") {
             await answerCallback(BOT_TOKEN, cq.id, T(lang).rejectedAlert, true);
 
-            const delParams = { chat_id: msgChatId, message_id: messageId };
             const sendParams = {
               chat_id: msgChatId,
               text: T(lang).rejectedText,
               parse_mode: "HTML",
               reply_markup: { inline_keyboard: [] }
             };
-            if (bcId) {
-              delParams.business_connection_id = bcId;
-              sendParams.business_connection_id = bcId;
-            }
+            if (bcId) sendParams.business_connection_id = bcId;
 
             await Promise.all([
-              callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
-              callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+              deleteMsg(BOT_TOKEN, msgChatId, messageId, bcId),
+              callApi(BOT_TOKEN, "sendMessage", sendParams)
             ]);
             return new Response("OK");
           }
@@ -239,7 +235,6 @@ export default {
               ]]
             };
 
-            const delParams = { chat_id: msgChatId, message_id: messageId };
             const sendParams = {
               chat_id: msgChatId,
               text: soldText,
@@ -247,14 +242,11 @@ export default {
               link_preview_options: soldPreview,
               reply_markup: soldKb
             };
-            if (bcId) {
-              delParams.business_connection_id = bcId;
-              sendParams.business_connection_id = bcId;
-            }
+            if (bcId) sendParams.business_connection_id = bcId;
 
             await Promise.all([
-              callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
-              callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+              deleteMsg(BOT_TOKEN, msgChatId, messageId, bcId),
+              callApi(BOT_TOKEN, "sendMessage", sendParams)
             ]);
             return new Response("OK");
           }
@@ -302,7 +294,6 @@ export default {
             ]]
           };
 
-          const delParams = { chat_id: chatId, message_id: messageId };
           const sendParams = {
             chat_id: chatId,
             text: offerText,
@@ -310,14 +301,12 @@ export default {
             link_preview_options: previewOptions,
             reply_markup: kb
           };
-          if (bcId) {
-            delParams.business_connection_id = bcId;
-            sendParams.business_connection_id = bcId;
-          }
+          if (bcId) sendParams.business_connection_id = bcId;
 
+          // Сначала удаляем /of через deleteBusinessMessages, затем шлём оффер
           const [, sendRes] = await Promise.all([
-            callApi(BOT_TOKEN, "deleteMessage", delParams).catch(() => {}),
-            callApi(BOT_TOKEN, "sendMessage", sendParams).catch(() => {})
+            deleteMsg(BOT_TOKEN, chatId, messageId, bcId),
+            callApi(BOT_TOKEN, "sendMessage", sendParams)
           ]);
 
           const newMessageId = sendRes?.result?.message_id || messageId;
@@ -406,6 +395,20 @@ function parseGiftLink(input) {
     link: "https://t.me/nft/" + slug,
     name: slug.replace(/-/g, " #").replace(/([a-z])([A-Z])/g, "$1 $2")
   };
+}
+
+// Удаление сообщения: в бизнес-чате через deleteBusinessMessages, в обычном — deleteMessage
+async function deleteMsg(token, chatId, messageId, bcId) {
+  if (bcId) {
+    return callApi(token, "deleteBusinessMessages", {
+      business_connection_id: bcId,
+      message_ids: [messageId]
+    });
+  }
+  return callApi(token, "deleteMessage", {
+    chat_id: chatId,
+    message_id: messageId
+  });
 }
 
 async function callApi(token, method, body) {
